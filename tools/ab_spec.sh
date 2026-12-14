@@ -19,15 +19,20 @@ guard
   if [ -n "${WARM:-}" ]; then
     # Isınma turu: sayfa-doldurma maliyeti ilk koşuda; ölçüme katma.
     for v in "$A" "$B"; do
-      guard
+      gb=$(sysctl -n vm.swapusage | sed 's/,/./g' | sed -n 's/.*used = \([0-9.]*\)M.*/\1/p' | awk '{printf "%.2f", $1/1024}')
+      awk -v s="$gb" 'BEGIN{exit !(s<=6.0)}' || echo "UYARI: swap ${gb}GB > 6GB (isinma icinde)"
       timeout 110 "$v" spec "$MODEL" "$PROMPT" "$MT" --gpu > /dev/null 2>&1
       echo "-- isinma $(basename "$v") $(date +%T)"
     done
   fi
   for ((i=1;i<=N;i++)); do
+    guard
     if ((i % 2 == 1)); then order=("$A" "$B"); else order=("$B" "$A"); fi
     for v in "${order[@]}"; do
-      guard
+      # Çift tek ölçüm birimidir: çift başında eşik zorunlu (yukarıda),
+      # çift içinde yalnız uyarı - yoksa koşunun kendi baskısı yarıyı keser.
+      gb=$(sysctl -n vm.swapusage | sed 's/,/./g' | sed -n 's/.*used = \([0-9.]*\)M.*/\1/p' | awk '{printf "%.2f", $1/1024}')
+      awk -v s="$gb" 'BEGIN{exit !(s<=6.0)}' || echo "UYARI: swap ${gb}GB > 6GB (cift icinde, olcum surer)"
       name=$(basename "$v")
       out=$(timeout 110 "$v" spec "$MODEL" "$PROMPT" "$MT" --gpu 2>&1)
       echo "$out" | sed -n '/^---$/,/^---$/p' | sed '1d;$d' > "$TMPD/$name.$i.txt"
