@@ -69,10 +69,22 @@ void GpuGraph::begin() {
   impl_->enc = [impl_->cb computeCommandEncoder];
 }
 
+namespace {
+int g_gpu_errors = 0;
+}
+
+int gpu_error_count() { return g_gpu_errors; }
+
 void GpuGraph::submit() {
   [impl_->enc endEncoding];
   [impl_->cb commit];
   [impl_->cb waitUntilCompleted];
+  // Sessiz GPU hatası ölçümleri bozar (ör. restore sonrası erken çıkan grafik).
+  if (impl_->cb.status == MTLCommandBufferStatusError) {
+    g_gpu_errors++;
+    std::fprintf(stderr, "GPU komut tamponu HATASI: %s\n",
+                 impl_->cb.error ? impl_->cb.error.localizedDescription.UTF8String : "?");
+  }
   impl_->enc = nil;
   impl_->cb = nil;
 }

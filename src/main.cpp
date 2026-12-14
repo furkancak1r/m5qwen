@@ -930,6 +930,7 @@ int benchlong(const std::string& path, const std::string& cachefile, int build_t
     for (uint32_t i = 1; i < lg.size(); i++) if (lg[i] > lg[b]) b = i;
     return b;
   };
+  const int err0 = m5qwen::gpu_error_count();
   uint32_t tok = argmax(model.prefill({}));
   // İlk token sayfa hatalarını yutar; zamanlama dışında bir ısınma adımı at.
   tok = argmax(model.forward(tok, pos));
@@ -941,6 +942,13 @@ int benchlong(const std::string& path, const std::string& cachefile, int build_t
   }
   auto t1 = std::chrono::steady_clock::now();
   const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+  const int errs = m5qwen::gpu_error_count() - err0;
+  if (errs > 0) {
+    // GPU komut tamponu hata verince logits bayat kalır; süre anlamsızdır.
+    std::printf("decode@%u: GEÇERSİZ — %d GPU komut tamponu hatası (olası bellek yetersizliği); "
+                "süre kaydedilmez\n", pos, errs);
+    return 3;
+  }
   std::printf("decode@%u: %d token, %.1f ms (%.1f tok/s) indexer=%s\n", pos, decode_tokens, ms,
               decode_tokens / (ms / 1000.0), std::getenv("M5Q_NOIDX") ? "kapalı" : "açık");
   return 0;

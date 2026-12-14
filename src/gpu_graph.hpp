@@ -8,6 +8,10 @@
 
 namespace m5qwen {
 
+// Şimdiye dek oluşan GPU komut tamponu hatalarının sayısı. Hata olan koşuda
+// logits bayat kalır; ölçüm geçersiz sayılmalıdır.
+int gpu_error_count();
+
 // İşlemleri sırayla kodlar; submit() ile tek seferde çalıştırır.
 class GpuGraph {
  public:
