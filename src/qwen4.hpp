@@ -33,6 +33,16 @@ class Qwen4Model {
   // MTP taslak adımı: token + h_in -> sonraki token logitleri; h_out güncellenir.
   const std::vector<float>& mtp_step(uint32_t token, uint32_t pos, const std::vector<float>& h_in,
                                      std::vector<float>& h_out);
+  // Yinelemeli durumun (GDN s/conv + PLE conv) hafif anlık kopyası: spekülatif
+  // doğrulamada geri alma için. KV dahil değildir (konum sayacıyla ezilir).
+  struct GdnSnapshot {
+    std::vector<std::vector<float>> s, conv;
+    std::vector<float> ple_conv;  // CPU yolu
+    std::vector<float> ple_hist;  // GPU yolu (g.ple_conv_hist)
+    uint32_t ple_prev[2] = {0, 0};
+  };
+  GdnSnapshot gdn_snapshot() const;
+  void gdn_restore(const GdnSnapshot& snap);
   bool has_mtp() const;
   // Prefix-cache anlık görüntüsü (CPU durumu; GPU tamponları ayrı adımda).
   struct StateSnapshot {

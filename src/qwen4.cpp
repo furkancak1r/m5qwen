@@ -1418,6 +1418,53 @@ std::vector<float> Qwen4Model::hidden() const {
 
 bool Qwen4Model::has_mtp() const { return impl_->cfg.nextn_layers > 0; }
 
+Qwen4Model::GdnSnapshot Qwen4Model::gdn_snapshot() const {
+  Impl& m = *impl_;
+  GdnSnapshot sn;
+  sn.s.resize(m.n_layer);
+  sn.conv.resize(m.n_layer);
+  if (m.gpu_path && m.gpu) {
+    for (uint32_t il = 0; il < m.n_layer; il++) {
+      const auto& ls = m.gpu->layers[il];
+      if (ls.s.handle() == nullptr) continue;
+      const float* sp = static_cast<const float*>(ls.s.contents());
+      sn.s[il].assign(sp, sp + ls.s.size() / sizeof(float));
+      const float* cp = static_cast<const float*>(ls.conv.contents());
+      sn.conv[il].assign(cp, cp + ls.conv.size() / sizeof(float));
+    }
+    const float* ph = static_cast<const float*>(m.gpu->ple_conv_hist.contents());
+    sn.ple_hist.assign(ph, ph + m.gpu->ple_conv_hist.size() / sizeof(float));
+  } else {
+    sn.s = m.gdn_s;
+    sn.conv = m.gdn_conv;
+  }
+  sn.ple_conv = m.ple_conv;
+  sn.ple_prev[0] = m.ple_prev[0];
+  sn.ple_prev[1] = m.ple_prev[1];
+  return sn;
+}
+
+void Qwen4Model::gdn_restore(const GdnSnapshot& snap) {
+  Impl& m = *impl_;
+  if (m.gpu_path && m.gpu) {
+    for (uint32_t il = 0; il < m.n_layer && il < snap.s.size(); il++) {
+      auto& ls = m.gpu->layers[il];
+      if (ls.s.handle() == nullptr || snap.s[il].empty()) continue;
+      std::memcpy(ls.s.contents(), snap.s[il].data(), snap.s[il].size() * sizeof(float));
+      std::memcpy(ls.conv.contents(), snap.conv[il].data(), snap.conv[il].size() * sizeof(float));
+    }
+    if (!snap.ple_hist.empty())
+      std::memcpy(m.gpu->ple_conv_hist.contents(), snap.ple_hist.data(),
+                  snap.ple_hist.size() * sizeof(float));
+  } else {
+    m.gdn_s = snap.s;
+    m.gdn_conv = snap.conv;
+  }
+  m.ple_conv = snap.ple_conv;
+  m.ple_prev[0] = snap.ple_prev[0];
+  m.ple_prev[1] = snap.ple_prev[1];
+}
+
 
 
 const std::vector<float>& Qwen4Model::mtp_step(uint32_t token, uint32_t pos,

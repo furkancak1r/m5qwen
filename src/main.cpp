@@ -756,6 +756,33 @@ int batchtest(const std::string& path, const std::string& id_list) {
   return bad ? 1 : 0;
 }
 
+// GDN snapshot/geri yükleme: aynı token yeniden işlenince logits bit-aynı mı?
+int gdntest(const std::string& path, const std::string& id_list) {
+  auto files = resolve_model_files(path);
+  m5qwen::Qwen4Model model(files);
+  std::vector<uint32_t> ids;
+  size_t i = 0;
+  while (i < id_list.size()) {
+    size_t j = id_list.find(',', i);
+    if (j == std::string::npos) j = id_list.size();
+    ids.push_back(uint32_t(std::stoul(id_list.substr(i, j - i))));
+    i = j + 1;
+  }
+  if (ids.size() < 2) { std::printf("en az 2 id gerekli\n"); return 2; }
+  const uint32_t last = ids.back();
+  const uint32_t pos = uint32_t(ids.size() - 1);
+  model.reset();
+  model.prefill(std::vector<uint32_t>(ids.begin(), ids.end() - 1), 0);
+  const auto snap = model.gdn_snapshot();
+  const std::vector<float> a = model.forward(last, pos);
+  model.gdn_restore(snap);
+  const std::vector<float> b = model.forward(last, pos);
+  float md = 0;
+  for (size_t k = 0; k < a.size(); k++) md = std::max(md, std::fabs(a[k] - b[k]));
+  std::printf("gdn snapshot testi: max|fark|=%.3e %s\n", md, md == 0.0f ? "OK (bit-aynı)" : "(fark)");
+  return md == 0.0f ? 0 : 1;
+}
+
 
 namespace {
 
@@ -1049,6 +1076,7 @@ int main(int argc, char** argv) {
     if (cmd == "stats" && argc >= 4) return stats_run(argv[2], argv[3], argc >= 5 ? argv[4] : "");
     if (cmd == "snaptest" && argc >= 4) return snaptest(argv[2], argv[3]);
     if (cmd == "batchtest" && argc >= 4) return batchtest(argv[2], argv[3]);
+    if (cmd == "gdntest" && argc >= 4) return gdntest(argv[2], argv[3]);
     if (cmd == "pcache" && argc >= 5) return pcache_run(argv[2], argv[4], argv[3]);
     if (cmd == "spec" && argc >= 4) return spec_run(argv[2], argv[3], argc >= 5 ? std::atoi(argv[4]) : 32);
     if (cmd == "benchlong" && argc >= 6) return benchlong(argv[2], argv[3], std::atoi(argv[4]), std::atoi(argv[5]));
