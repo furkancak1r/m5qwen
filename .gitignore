@@ -1,0 +1,16 @@
+# Derleme çıktıları
+build/
+*.o
+*.air
+*.metallib
+*.dSYM/
+
+# Yedek / deney varyantları
+*.bak-*
+*.off
+
+# Yerel durum ve sistem
+.goal-state.json
+.DS_Store
+__pycache__/
+*.pyc
