@@ -16,6 +16,14 @@ guard() {
 guard
 {
   echo "== ab_spec $(date +%T) A=$A B=$B cift=$N mt=$MT =="
+  if [ -n "${WARM:-}" ]; then
+    # Isınma turu: sayfa-doldurma maliyeti ilk koşuda; ölçüme katma.
+    for v in "$A" "$B"; do
+      guard
+      timeout 110 "$v" spec "$MODEL" "$PROMPT" "$MT" --gpu > /dev/null 2>&1
+      echo "-- isinma $(basename "$v") $(date +%T)"
+    done
+  fi
   for ((i=1;i<=N;i++)); do
     if ((i % 2 == 1)); then order=("$A" "$B"); else order=("$B" "$A"); fi
     for v in "${order[@]}"; do
