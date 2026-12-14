@@ -81,9 +81,12 @@ bool matvec_q4k_run(MatvecQ4K* s, float* out) {
     [enc setBuffer:bufW offset:0 atIndex:0];
     [enc setBuffer:bufX offset:0 atIndex:1];
     [enc setBuffer:bufOut offset:0 atIndex:2];
-    uint32_t cols = s->n_cols;
+    // Çekirdek düzeni: 128 iş parçacığı = 4 SIMD grup = 4 satır/threadgroup.
+    uint32_t cols = s->n_cols, rows = s->n_rows;
     [enc setBytes:&cols length:sizeof(cols) atIndex:3];
-    [enc dispatchThreadgroups:MTLSizeMake(s->n_rows, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    [enc setBytes:&rows length:sizeof(rows) atIndex:4];
+    [enc dispatchThreadgroups:MTLSizeMake((s->n_rows + 3) / 4, 1, 1)
+           threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
     [enc endEncoding];
     [cb commit];
     [cb waitUntilCompleted];
