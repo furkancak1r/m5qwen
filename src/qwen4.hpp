@@ -43,6 +43,12 @@ class Qwen4Model {
   };
   GdnSnapshot gdn_snapshot() const;
   void gdn_restore(const GdnSnapshot& snap);
+  // Spekülatif doğrulama için token-başına yinelemeli durum snapshot'ları
+  // (GDN s/conv + PLE). begin'den sonraki toplu prefill snapshot yazar;
+  // restore(k), k token kabul edilmiş gibi durumu geri yükler.
+  void spec_snapshot_begin(uint32_t tokens);
+  void spec_snapshot_restore(uint32_t accepted);
+  void spec_snapshot_end();
   bool has_mtp() const;
   // Prefix-cache anlık görüntüsü (CPU durumu; GPU tamponları ayrı adımda).
   struct StateSnapshot {

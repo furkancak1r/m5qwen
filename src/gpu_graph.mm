@@ -626,7 +626,7 @@ void GpuGraph::l2_heads_b(const GpuBuffer& x, uint32_t head_dim, float eps, uint
 void GpuGraph::conv_batch(const TensorRef& w, const GpuBuffer& history, const GpuBuffer& x,
                           const GpuBuffer& out, uint32_t channels, uint32_t kern, uint32_t dil,
                           uint32_t hist, uint32_t tokens, uint32_t in_stride, uint32_t out_stride,
-                          bool do_silu) {
+                          bool do_silu, const GpuBuffer* snap) {
   const GpuTensor wt = gpu_tensor(w);
   id<MTLComputeCommandEncoder> e = impl_->enc;
   [e setComputePipelineState:pipe("conv_batch")];
@@ -637,13 +637,16 @@ void GpuGraph::conv_batch(const TensorRef& w, const GpuBuffer& history, const Gp
   cst(e, &out_stride, sizeof(out_stride), 10);
   uint32_t sf = do_silu ? 1u : 0u;
   cst(e, &sf, sizeof(sf), 11);
+  const uint32_t snap_on = snap != nullptr ? 1u : 0u;
+  bind(e, snap != nullptr ? *snap : history, 12);
+  cst(e, &snap_on, sizeof(snap_on), 13);
   [e dispatchThreads:MTLSizeMake(channels, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 
 void GpuGraph::conv_batch_f32(const GpuBuffer& w, const GpuBuffer& history, const GpuBuffer& x,
                               const GpuBuffer& out, uint32_t channels, uint32_t kern, uint32_t dil,
                               uint32_t hist, uint32_t tokens, uint32_t in_stride, uint32_t out_stride,
-                              bool do_silu) {
+                              bool do_silu, const GpuBuffer* snap) {
   id<MTLComputeCommandEncoder> e = impl_->enc;
   [e setComputePipelineState:pipe("conv_batch")];
   bind(e, w, 0); bind(e, history, 1); bind(e, x, 2); bind(e, out, 3);
@@ -653,6 +656,9 @@ void GpuGraph::conv_batch_f32(const GpuBuffer& w, const GpuBuffer& history, cons
   cst(e, &out_stride, sizeof(out_stride), 10);
   uint32_t sf = do_silu ? 1u : 0u;
   cst(e, &sf, sizeof(sf), 11);
+  const uint32_t snap_on = snap != nullptr ? 1u : 0u;
+  bind(e, snap != nullptr ? *snap : history, 12);
+  cst(e, &snap_on, sizeof(snap_on), 13);
   [e dispatchThreads:MTLSizeMake(channels, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 

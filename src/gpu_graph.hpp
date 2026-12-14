@@ -108,13 +108,15 @@ class GpuGraph {
                    uint32_t heads, float eps, uint32_t tokens);
   void l2_heads_b(const GpuBuffer& x, uint32_t head_dim, float eps, uint32_t heads, uint64_t k_offset,
                   uint32_t token_stride, uint32_t tokens);
+  // snap verilirse token-başına geçmiş kopyası yazılır ([T][hist][channels] float).
   void conv_batch(const TensorRef& w, const GpuBuffer& history, const GpuBuffer& x, const GpuBuffer& out,
                   uint32_t channels, uint32_t kern, uint32_t dil, uint32_t hist, uint32_t tokens,
-                  uint32_t in_stride, uint32_t out_stride, bool do_silu);
+                  uint32_t in_stride, uint32_t out_stride, bool do_silu,
+                  const GpuBuffer* snap = nullptr);
   void conv_batch_f32(const GpuBuffer& w, const GpuBuffer& history, const GpuBuffer& x,
                       const GpuBuffer& out, uint32_t channels, uint32_t kern, uint32_t dil,
                       uint32_t hist, uint32_t tokens, uint32_t in_stride, uint32_t out_stride,
-                      bool do_silu);
+                      bool do_silu, const GpuBuffer* snap = nullptr);
   void gdn_delta_f(const GpuBuffer& qkv, uint64_t q_off, uint64_t k_off, uint64_t v_off,
                    const GpuBuffer& lo, const TensorRef& ssm_a, const TensorRef& dt,
                    const GpuBuffer& state, const GpuBuffer& out, uint32_t kd, uint32_t vd,

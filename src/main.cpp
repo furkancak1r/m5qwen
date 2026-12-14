@@ -648,29 +648,46 @@ int spec_run(const std::string& path, const std::string& prompt, int max_tokens)
     for (uint32_t i = 1; i < lg.size(); i++) if (lg[i] > lg[b]) b = i;
     return b;
   };
+  // Derinlik-2: [t, d1] tek batched doğrulamayla. Kabulde iki token birden,
+  // redde GDN durumu d1 öncesine geri alınıp modelin kendi tokenı işlenir.
+  auto argmax_row = [&](const std::vector<float>& v, size_t off, size_t n) {
+    size_t b = 0;
+    for (size_t i = 1; i < n; i++) if (v[off + i] > v[off + b]) b = i;
+    return uint32_t(b);
+  };
+  std::vector<float> logits_row;
   while (int(out.size()) < max_tokens) {
     const uint32_t t = argmax(*logits);
     if (t == model.config().eos_token_id) break;
     std::vector<float> h_next;
     const std::vector<float>& dlogits = model.mtp_step(t, pos, h_draft, h_next);
     const uint32_t td = argmax(dlogits);
-    const std::vector<float>& vlogits = model.forward(t, pos);
-    const uint32_t tm = argmax(vlogits);
+    model.spec_snapshot_begin(2);
+    model.prefill({t, td}, pos);
+    const std::vector<float>& bl = model.batch_logits();
+    if (bl.size() % 2 != 0 || bl.empty()) {
+      model.spec_snapshot_end();
+      std::printf("toplu doğrulama logitleri yok\n");
+      break;
+    }
+    const size_t V = bl.size() / 2;
+    const uint32_t m0 = argmax_row(bl, 0, V);
     drafted++;
     out.push_back(t);
-    if (td == tm && td != model.config().eos_token_id) {
+    if (m0 == td && td != model.config().eos_token_id) {
       accepted++;
       out.push_back(td);
-      const std::vector<float>& v2 = model.forward(td, pos + 1);
-      logits = &v2;
+      logits_row.assign(bl.begin() + long(V), bl.end());
+      logits = &logits_row;
       h_draft = h_next;
     } else {
-      out.push_back(tm);
-      if (tm == model.config().eos_token_id) break;
-      const std::vector<float>& v2 = model.forward(tm, pos + 1);
-      logits = &v2;
+      model.spec_snapshot_restore(0);
+      out.push_back(m0);
+      if (m0 == model.config().eos_token_id) { model.spec_snapshot_end(); break; }
+      logits = &model.forward(m0, pos + 1);
       h_draft = model.hidden();
     }
+    model.spec_snapshot_end();
     pos += 2;
   }
   auto t1 = std::chrono::steady_clock::now();

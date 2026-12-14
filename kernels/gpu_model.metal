@@ -665,6 +665,7 @@ kernel void conv_batch(device const float* w [[buffer(0)]], device float* histor
                        constant uint& dil [[buffer(6)]], constant uint& hist [[buffer(7)]],
                        constant uint& T [[buffer(8)]], constant uint& in_stride [[buffer(9)]],
                        constant uint& out_stride [[buffer(10)]], constant uint& do_silu [[buffer(11)]],
+                       device float* snap [[buffer(12)]], constant uint& snap_on [[buffer(13)]],
                        uint c [[thread_position_in_grid]]) {
   if (c >= channels) return;
   // yerel kayan geçmiş: hist <= 9
@@ -681,6 +682,9 @@ kernel void conv_batch(device const float* w [[buffer(0)]], device float* histor
     out[size_t(tt) * out_stride + c] = do_silu ? acc / (1.0f + exp(-acc)) : acc;
     for (uint t = 0; t + 1 < hist; t++) hbuf[t] = hbuf[t + 1];
     if (hist > 0) hbuf[hist - 1] = x[size_t(tt) * in_stride + c];
+    // token tt sonrası geçmişin kopyası (spekülatif geri alma); düzen [T][hist][channels].
+    if (snap_on != 0)
+      for (uint t = 0; t < hist; t++) snap[(size_t(tt) * hist + t) * channels + c] = hbuf[t];
   }
   for (uint t = 0; t < hist; t++) history[t * channels + c] = hbuf[t];
 }

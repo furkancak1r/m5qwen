@@ -164,6 +164,12 @@ struct Qwen4Model::Impl {
   std::vector<float> res, xn, mixed, inject, inject_post, gate, lo, branch, logits;
   // Son GPU toplu prefill parçasının konum-başına logitleri (T*vocab).
   std::vector<float> batch_logits;
+  // Spekülatif doğrulama snapshot'ları (yalnız spec kullanır).
+  bool spec_snap_on = false;
+  uint32_t spec_snap_T = 0;
+  std::vector<GpuBuffer> spec_snap_s, spec_snap_conv;
+  GpuBuffer spec_snap_ple;
+  GdnSnapshot spec_cpu_snap;
   std::vector<float> qkv, z, beta, alpha, g, qbuf, kbuf, vbuf, attn_out, scores, conv_scratch;
   std::vector<float> ple_emb, ple_key, ple_value, ple_query, ple_gated, ple_norm, conv_out;
   std::vector<float> ffn_h, moe_out, shexp, probs, expert_w;
@@ -1147,7 +1153,8 @@ void Qwen4Model::Impl::prefill_gpu_batched(const std::vector<uint32_t>& chunk, u
       G.rms_grouped_b(g.ple_gated_b, *L.ple_norm_conv, g.ple_norm_b, E, hc, cfg.rms_eps, T);
       G.conv_batch_f32(g.ple_convw, g.ple_conv_hist, g.ple_norm_b, g.ple_convout_b, hc_dim,
                        cfg.ple_conv_kernel, cfg.ple_ngram_size,
-                       (cfg.ple_conv_kernel - 1) * cfg.ple_ngram_size, T, hc_dim, hc_dim, true);
+                       (cfg.ple_conv_kernel - 1) * cfg.ple_ngram_size, T, hc_dim, hc_dim, true,
+                       (spec_snap_on && T <= spec_snap_T) ? &spec_snap_ple : nullptr);
       G.add(g.res_b, g.ple_gated_b, T * hc_dim);
       G.add(g.res_b, g.ple_convout_b, T * hc_dim);
     }
@@ -1159,10 +1166,12 @@ void Qwen4Model::Impl::prefill_gpu_batched(const std::vector<uint32_t>& chunk, u
       G.gdn_beta_alpha_b(g.ba_b, *L.ssm_a, *L.ssm_dt, g.beta_b, g.g_b, nv, T);
       G.conv_batch(*L.ssm_conv1d, g.layers[il].conv, g.qkv_b, g.conv_b, conv_channels,
                    cfg.ssm_conv_kernel, 1, cfg.ssm_conv_kernel - 1, T,
-                   conv_channels + value_dim, conv_channels, true);
+                   conv_channels + value_dim, conv_channels, true,
+                   (spec_snap_on && T <= spec_snap_T) ? &spec_snap_conv[il] : nullptr);
       G.l2_heads_b(g.conv_b, kd, 1e-6f, nk, key_dim, conv_channels, T);
       G.gdn_delta_b(g.conv_b, g.g_b, g.beta_b, g.layers[il].s, g.o_b, kd, vd, nk, nv, T,
-                    conv_channels, key_dim);
+                    conv_channels, key_dim,
+                    (spec_snap_on && T <= spec_snap_T) ? &spec_snap_s[il] : nullptr);
       G.gdn_norm_gated_b(g.o_b, g.qkv_b, *L.ssm_norm, vd, nv, conv_channels + value_dim,
                          conv_channels, cfg.rms_eps, T);
       mm(*L.ssm_out, g.o_b, g.branch_b, T);
@@ -1320,7 +1329,11 @@ const std::vector<float>& Qwen4Model::prefill(const std::vector<uint32_t>& token
     }
     return impl_->logits;
   }
-  for (size_t i = 0; i < tokens.size(); i++) forward(tokens[i], start_pos + uint32_t(i));
+  impl_->batch_logits.clear();
+  for (size_t i = 0; i < tokens.size(); i++) {
+    const auto& lg = forward(tokens[i], start_pos + uint32_t(i));
+    impl_->batch_logits.insert(impl_->batch_logits.end(), lg.begin(), lg.end());
+  }
   return impl_->logits;
 }
 
@@ -1464,6 +1477,65 @@ void Qwen4Model::gdn_restore(const GdnSnapshot& snap) {
   m.ple_prev[0] = snap.ple_prev[0];
   m.ple_prev[1] = snap.ple_prev[1];
 }
+
+void Qwen4Model::spec_snapshot_begin(uint32_t tokens) {
+  Impl& m = *impl_;
+  m.spec_snap_T = tokens;
+  if (!(m.gpu_path && m.gpu)) {  // CPU: GDN anlık kopyası yeterli
+    m.spec_cpu_snap = gdn_snapshot();
+    m.spec_snap_on = true;
+    return;
+  }
+  if (m.spec_snap_s.size() != m.n_layer) {
+    m.spec_snap_s.resize(m.n_layer);
+    m.spec_snap_conv.resize(m.n_layer);
+  }
+  const uint32_t conv_channels = m.ssm_kd * m.ssm_nk * 2 + m.ssm_vd * m.ssm_nv;
+  const uint32_t hist = m.cfg.ssm_conv_kernel > 0 ? m.cfg.ssm_conv_kernel - 1 : 0;
+  const uint32_t ple_hist = (m.cfg.ple_conv_kernel - 1) * m.cfg.ple_ngram_size;
+  for (uint32_t il = 0; il < m.n_layer; il++) {
+    auto& ls = m.gpu->layers[il];
+    const size_t ss = size_t(tokens) * m.ssm_nv * m.ssm_vd * m.ssm_vd * sizeof(float);
+    if (ls.s.handle() != nullptr && m.spec_snap_s[il].size() != ss) m.spec_snap_s[il] = GpuBuffer(ss);
+    const size_t cs = size_t(tokens) * hist * conv_channels * sizeof(float);
+    if (ls.conv.handle() != nullptr && m.spec_snap_conv[il].size() != cs)
+      m.spec_snap_conv[il] = GpuBuffer(cs);
+  }
+  const size_t ps = size_t(tokens) * ple_hist * m.hc_dim * sizeof(float);
+  if (m.spec_snap_ple.size() != ps) m.spec_snap_ple = GpuBuffer(ps);
+  m.spec_snap_on = true;
+}
+
+void Qwen4Model::spec_snapshot_restore(uint32_t accepted) {
+  Impl& m = *impl_;
+  if (!m.spec_snap_on) return;
+  if (!(m.gpu_path && m.gpu)) {
+    gdn_restore(m.spec_cpu_snap);
+    return;
+  }
+  if (accepted + 1 >= m.spec_snap_T) return;  // son token sonrası = şu anki durum
+  const uint32_t conv_channels = m.ssm_kd * m.ssm_nk * 2 + m.ssm_vd * m.ssm_nv;
+  const uint32_t hist = m.cfg.ssm_conv_kernel > 0 ? m.cfg.ssm_conv_kernel - 1 : 0;
+  const uint32_t ple_hist = (m.cfg.ple_conv_kernel - 1) * m.cfg.ple_ngram_size;
+  for (uint32_t il = 0; il < m.n_layer; il++) {
+    auto& ls = m.gpu->layers[il];
+    if (ls.s.handle() != nullptr) {
+      const size_t n = size_t(m.ssm_nv) * m.ssm_vd * m.ssm_vd;
+      const float* src = static_cast<const float*>(m.spec_snap_s[il].contents()) + size_t(accepted) * n;
+      std::memcpy(ls.s.contents(), src, n * sizeof(float));
+    }
+    if (ls.conv.handle() != nullptr) {
+      const size_t n = size_t(hist) * conv_channels;
+      const float* src = static_cast<const float*>(m.spec_snap_conv[il].contents()) + size_t(accepted) * n;
+      std::memcpy(ls.conv.contents(), src, n * sizeof(float));
+    }
+  }
+  const size_t pn = size_t(ple_hist) * m.hc_dim;
+  const float* psrc = static_cast<const float*>(m.spec_snap_ple.contents()) + size_t(accepted) * pn;
+  std::memcpy(m.gpu->ple_conv_hist.contents(), psrc, pn * sizeof(float));
+}
+
+void Qwen4Model::spec_snapshot_end() { impl_->spec_snap_on = false; }
 
 
 
