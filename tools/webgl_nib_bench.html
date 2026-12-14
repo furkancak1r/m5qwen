@@ -1,0 +1,177 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>m5qwen nibble A/B (WebGL2 / Metal)</title>
+<canvas id="c" width="32" height="2048"></canvas>
+<script>
+// rowdot_q4k nibble seçimi A/B: eski ternary vs yeni shift.
+// WebGL2 fragman gölgelendiricisi; ANGLE Metal üzerinden gerçek GPU'da koşar.
+// runBench({rows, blocks, rounds, frames}) -> ölçüm özeti (JSON).
+function compile(gl, type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    throw new Error('shader: ' + gl.getShaderInfoLog(s));
+  }
+  return s;
+}
+function program(gl, vsSrc, fsSrc) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error('link: ' + gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+async function runBench(opts) {
+  opts = opts || {};
+  const rows = opts.rows || 2048;
+  const blocks = opts.blocks || 64;
+  const rounds = opts.rounds || 8;
+  const frames = opts.frames || 5;
+  const W = 1024;
+  const canvas = document.getElementById('c');
+  canvas.width = 32; canvas.height = rows;
+  const gl = canvas.getContext('webgl2', { antialias: false });
+  if (!gl) return { error: 'webgl2 yok' };
+  if (!gl.getExtension('EXT_color_buffer_float')) return { error: 'EXT_color_buffer_float yok' };
+
+  const vsSrc = [
+    '#version 300 es',
+    'in vec2 aPos;',
+    'void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }'
+  ].join('\n');
+  const fsSrc = [
+    '#version 300 es',
+    'precision highp float; precision highp int; precision highp sampler2D;',
+    'uniform sampler2D uW;',
+    'uniform sampler2D uX;',
+    'uniform int uBlocks;',
+    'uniform int uVariant;',
+    'out vec4 outColor;',
+    'const int WW = 1024;',
+    'void main() {',
+    '  int lane = int(gl_FragCoord.x);',
+    '  int row = int(gl_FragCoord.y);',
+    '  float acc = 0.0;',
+    '  int total = uBlocks * 8;',
+    '  for (int st = lane; st < total; st += 32) {',
+    '    int b = st / 8;',
+    '    int s = st % 8;',
+    '    int c = s / 2;',
+    '    int nib = s & 1;',
+    '    int wbase = row * uBlocks * 36 + b * 36;',
+    '    for (int l = 0; l < 32; l += 4) {',
+    '      int wi = wbase + 4 + c * 8 + l / 4;',
+    '      uvec4 qb = uvec4(texelFetch(uW, ivec2(wi % WW, wi / WW), 0) * 255.0 + 0.5);',
+    '      vec4 xv = texelFetch(uX, ivec2(s * 8 + l / 4, b), 0);',
+    '      vec4 qv;',
+    '      if (uVariant == 0) {',
+    '        qv = vec4(float(nib == 1 ? (qb.x >> 4u) : (qb.x & 15u)),',
+    '                  float(nib == 1 ? (qb.y >> 4u) : (qb.y & 15u)),',
+    '                  float(nib == 1 ? (qb.z >> 4u) : (qb.z & 15u)),',
+    '                  float(nib == 1 ? (qb.w >> 4u) : (qb.w & 15u)));',
+    '      } else {',
+    '        uint ns = uint(nib) * 4u;',
+    '        qv = vec4(float((qb.x >> ns) & 15u), float((qb.y >> ns) & 15u),',
+    '                  float((qb.z >> ns) & 15u), float((qb.w >> ns) & 15u));',
+    '      }',
+    '      acc += dot(0.01 * qv - 0.005, xv);',
+    '    }',
+    '  }',
+    '  outColor = vec4(acc, 0.0, 0.0, 1.0);',
+    '}'
+  ].join('\n');
+
+  const p = program(gl, vsSrc, fsSrc);
+
+  // Ağırlık dokusu: rows*blocks*36 RGBA8 texel (her blok 144 bayt).
+  const wTexels = rows * blocks * 36;
+  const wHeight = wTexels / W;
+  const wdata = new Uint8Array(wTexels * 4);
+  for (let i = 0; i < wdata.length; i++) wdata[i] = (i * 37 + 11) & 0xFF;
+  const wTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, wTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, wHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, wdata);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+  const xdata = new Float32Array(blocks * 256);
+  for (let i = 0; i < xdata.length; i++) xdata[i] = ((i * 131 + 7) % 1000) / 500.0 - 1.0;
+  const xTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, xTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 64, blocks, 0, gl.RGBA, gl.FLOAT, xdata);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+  const outTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, outTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 32, rows, 0, gl.RGBA, gl.FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, outTex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    return { error: 'fbo incomplete' };
+  }
+
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(p, 'aPos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  gl.useProgram(p);
+  gl.uniform1i(gl.getUniformLocation(p, 'uW'), 0);
+  gl.uniform1i(gl.getUniformLocation(p, 'uX'), 1);
+  gl.uniform1i(gl.getUniformLocation(p, 'uBlocks'), blocks);
+  const uVar = gl.getUniformLocation(p, 'uVariant');
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, wTex);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, xTex);
+  gl.viewport(0, 0, 32, rows);
+
+  const px = new Float32Array(4);
+  function draw(v) { gl.uniform1i(uVar, v); gl.drawArrays(gl.TRIANGLES, 0, 6); }
+  function sync() { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px); gl.finish(); }
+  function timeVariant(v, n) {
+    draw(v); sync();  // ısınma
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) draw(v);
+    sync();
+    return performance.now() - t0;
+  }
+  function readVariant(v) {
+    draw(v); gl.finish();
+    const buf = new Float32Array(32 * rows * 4);
+    gl.readPixels(0, 0, 32, rows, gl.RGBA, gl.FLOAT, buf);
+    return buf;
+  }
+
+  timeVariant(0, 2); timeVariant(1, 2);
+  const times = { old: [], new: [] };
+  for (let r = 0; r < rounds; r++) {
+    const order = (r % 2 === 0) ? [0, 1] : [1, 0];
+    for (const v of order) times[v === 0 ? 'old' : 'new'].push(timeVariant(v, frames));
+  }
+  const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+  const medOld = med(times.old), medNew = med(times.new);
+
+  const a = readVariant(0), b = readVariant(1);
+  let maxDiff = 0, nanA = 0, nanB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs(a[i] - b[i]);
+    if (d > maxDiff) maxDiff = d;
+    if (a[i] !== a[i]) nanA++;
+    if (b[i] !== b[i]) nanB++;
+  }
+  return { rows, blocks, rounds, frames, times, medOld, medNew,
+           ratioOldOverNew: medOld / medNew, maxDiff, nanA, nanB,
+           renderer: (() => { const e = gl.getExtension('WEBGL_debug_renderer_info');
+             return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); })() };
+}
+window.runBench = runBench;
+</script>
