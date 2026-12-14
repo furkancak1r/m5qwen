@@ -659,13 +659,18 @@ void GpuGraph::conv_batch_f32(const GpuBuffer& w, const GpuBuffer& history, cons
 void GpuGraph::gdn_delta_b(const GpuBuffer& qkv, const GpuBuffer& g, const GpuBuffer& beta,
                            const GpuBuffer& state, const GpuBuffer& out, uint32_t kd, uint32_t vd,
                            uint32_t nk, uint32_t nv, uint32_t tokens, uint32_t stride,
-                           uint32_t key_dim) {
+                           uint32_t key_dim, const GpuBuffer* snap) {
   id<MTLComputeCommandEncoder> e = impl_->enc;
   [e setComputePipelineState:pipe("gdn_delta_b")];
   bind(e, qkv, 0); bind(e, g, 1); bind(e, beta, 2); bind(e, state, 3); bind(e, out, 4);
   cst(e, &kd, sizeof(kd), 5); cst(e, &vd, sizeof(vd), 6); cst(e, &nk, sizeof(nk), 7);
   cst(e, &nv, sizeof(nv), 8); cst(e, &tokens, sizeof(tokens), 9);
   cst(e, &stride, sizeof(stride), 10); cst(e, &key_dim, sizeof(key_dim), 11);
+  const uint32_t snap_on = snap != nullptr ? 1u : 0u;
+  // Metal bağlanmayan tampon argümanı tanımsız bırakır: snap yoksa state'i
+  // yer tutucu olarak bağla, snap_on=0 çekirdekte erişimi engeller.
+  bind(e, snap != nullptr ? *snap : state, 12);
+  cst(e, &snap_on, sizeof(snap_on), 13);
   [e dispatchThreadgroups:MTLSizeMake(nv, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
 }
 

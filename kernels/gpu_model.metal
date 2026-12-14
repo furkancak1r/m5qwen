@@ -693,6 +693,7 @@ kernel void gdn_delta_b(device const float* qkv [[buffer(0)]], device const floa
                         constant uint& vd [[buffer(6)]], constant uint& nk [[buffer(7)]],
                         constant uint& nv [[buffer(8)]], constant uint& T [[buffer(9)]],
                         constant uint& stride [[buffer(10)]], constant uint& key_dim [[buffer(11)]],
+                        device float* snap [[buffer(12)]], constant uint& snap_on [[buffer(13)]],
                         uint hv [[threadgroup_position_in_grid]],
                         uint tid [[thread_position_in_threadgroup]],
                         uint tgsize [[threads_per_threadgroup]]) {
@@ -723,6 +724,13 @@ kernel void gdn_delta_b(device const float* qkv [[buffer(0)]], device const floa
       out[size_t(t) * nv * vd + hv * vd + j] = sum * scale;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
+    // İsteğe bağlı: token t işlendikten sonraki durumun kopyası (spekülatif
+    // geri alma için). Varsayılan kapalı; yalnız küçük T'li doğrulamada açılır.
+    if (snap_on != 0) {
+      device float* S = snap + (size_t(t) * nv + hv) * vd * vd;
+      for (uint i = tid; i < vd * vd; i += tgsize) S[i] = M[i];
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
   }
 }
 

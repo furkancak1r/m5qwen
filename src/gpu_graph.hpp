@@ -119,9 +119,12 @@ class GpuGraph {
                    const GpuBuffer& lo, const TensorRef& ssm_a, const TensorRef& dt,
                    const GpuBuffer& state, const GpuBuffer& out, uint32_t kd, uint32_t vd,
                    uint32_t n_k_heads, uint32_t n_v_heads);
+  // snap verilirse token-başına durum kopyası yazılır (spekülatif geri alma);
+  // düzen: [T][nv][vd][vd] float.
   void gdn_delta_b(const GpuBuffer& qkv, const GpuBuffer& g, const GpuBuffer& beta,
                    const GpuBuffer& state, const GpuBuffer& out, uint32_t kd, uint32_t vd,
-                   uint32_t nk, uint32_t nv, uint32_t tokens, uint32_t stride, uint32_t key_dim);
+                   uint32_t nk, uint32_t nv, uint32_t tokens, uint32_t stride, uint32_t key_dim,
+                   const GpuBuffer* snap = nullptr);
   void gdn_beta_alpha_b(const GpuBuffer& lo, const TensorRef& ssm_a, const TensorRef& dt,
                         const GpuBuffer& beta, const GpuBuffer& g, uint32_t nv, uint32_t tokens);
   void gdn_norm_gated_b(const GpuBuffer& x, const GpuBuffer& z, const TensorRef& w, uint32_t vd,

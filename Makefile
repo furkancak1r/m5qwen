@@ -2,7 +2,7 @@
 # Yalnız resmi Apple araç zinciri: clang, Metal.
 
 CXX := clang++
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Isrc
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Isrc -MMD -MP
 LDFLAGS := -framework Foundation -framework Metal -framework QuartzCore
 OBJ := build
 SRC_CPP := src/gguf.cpp src/main.cpp src/model.cpp src/ops.cpp src/quant.cpp src/qwen4.cpp
@@ -72,5 +72,9 @@ $(OBJ)/%.air: kernels/%.metal kernels/ggml_blocks.h | $(OBJ)
 
 clean:
 	rm -rf $(OBJ)
+
+# Derleyicinin ürettiği başlık bağımlılıkları (-MMD): başlık değişince
+# ilgili nesneler yeniden derlenir.
+-include $(OBJS:.o=.d)
 
 .PHONY: all metal clean
