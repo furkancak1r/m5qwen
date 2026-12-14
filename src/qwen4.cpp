@@ -1241,7 +1241,13 @@ void Qwen4Model::Impl::prefill_gpu_batched(const std::vector<uint32_t>& chunk, u
 
   hc_mix_b(G, *head_norm, *head_down, *head_up, false, T);
   mm(*out_w, g.mixed_b, g.logits_b, T);
+  auto tb0 = std::chrono::steady_clock::now();
   G.submit();
+  if (std::getenv("M5Q_TIME") != nullptr) {
+    auto tb1 = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "  gpu-batch(T=%u): çalıştırma=%.1fms\n", T,
+                 std::chrono::duration<double, std::milli>(tb1 - tb0).count());
+  }
 
   const float* lg = static_cast<const float*>(g.logits_b.contents());
   batch_logits.assign(lg, lg + size_t(T) * vocab);
@@ -1413,7 +1419,13 @@ void Qwen4Model::Impl::mtp_forward_gpu(uint32_t token, uint32_t pos, const float
              *store.find("blk.40.nextn.hc_head_down.weight"),
              *store.find("blk.40.nextn.hc_head_up.weight"), false);
   G.matvec(*out_w, g.mixed, g.logits);
+  auto tm0 = std::chrono::steady_clock::now();
   G.submit();
+  if (std::getenv("M5Q_TIME") != nullptr) {
+    auto tm1 = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "  gpu-mtp: çalıştırma=%.1fms\n",
+                 std::chrono::duration<double, std::milli>(tm1 - tm0).count());
+  }
 
   std::memcpy(h_out, g.mtp_res.contents(), hc_dim * sizeof(float));
   std::memcpy(logits_out, g.logits.contents(), vocab * sizeof(float));
