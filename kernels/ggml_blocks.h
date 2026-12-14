@@ -108,15 +108,13 @@ static float rowdot_q4k(const device block_q4_K* row, const device float* x, uin
     const float mn = float(blk->dmin) * float(m);
     const device uchar* q = blk->qs + c * 32;
     const device float* xb = x + b * 256 + s * 32;
-    const uint nshift = nib * 4u;
     for (uint l = 0; l < 32; l += 4) {
       const float4 xv = *(const device float4*)(xb + l);
-      const uchar4 qb = *(const device uchar4*)(q + l);
       float4 qv;
-      qv.x = float((qb.x >> nshift) & 0xF);
-      qv.y = float((qb.y >> nshift) & 0xF);
-      qv.z = float((qb.z >> nshift) & 0xF);
-      qv.w = float((qb.w >> nshift) & 0xF);
+      qv.x = float(nib ? (q[l + 0] >> 4) : (q[l + 0] & 0xF));
+      qv.y = float(nib ? (q[l + 1] >> 4) : (q[l + 1] & 0xF));
+      qv.z = float(nib ? (q[l + 2] >> 4) : (q[l + 2] & 0xF));
+      qv.w = float(nib ? (q[l + 3] >> 4) : (q[l + 3] & 0xF));
       acc += dot(d * qv - mn, xv);
     }
   }
@@ -136,15 +134,13 @@ static float rowdot_q5k(const device block_q5_K* row, const device float* x, uin
     const device uchar* qh = blk->qh;
     const uint shift = s;  // 32'lik parça indeksi: qh biti
     const device float* xb = x + b * 256 + s * 32;
-    const uint nshift = nib * 4u;
     for (uint l = 0; l < 32; l += 4) {
       const float4 xv = *(const device float4*)(xb + l);
-      const uchar4 qb = *(const device uchar4*)(ql + l);
       float4 qv;
-      qv.x = float(((qb.x >> nshift) & 0xF) + (((qh[l + 0] >> shift) & 1) * 16));
-      qv.y = float(((qb.y >> nshift) & 0xF) + (((qh[l + 1] >> shift) & 1) * 16));
-      qv.z = float(((qb.z >> nshift) & 0xF) + (((qh[l + 2] >> shift) & 1) * 16));
-      qv.w = float(((qb.w >> nshift) & 0xF) + (((qh[l + 3] >> shift) & 1) * 16));
+      qv.x = float((nib ? (ql[l + 0] >> 4) : (ql[l + 0] & 0xF)) + (((qh[l + 0] >> shift) & 1) * 16));
+      qv.y = float((nib ? (ql[l + 1] >> 4) : (ql[l + 1] & 0xF)) + (((qh[l + 1] >> shift) & 1) * 16));
+      qv.z = float((nib ? (ql[l + 2] >> 4) : (ql[l + 2] & 0xF)) + (((qh[l + 2] >> shift) & 1) * 16));
+      qv.w = float((nib ? (ql[l + 3] >> 4) : (ql[l + 3] & 0xF)) + (((qh[l + 3] >> shift) & 1) * 16));
       acc += dot(d * qv - mn, xv);
     }
   }
