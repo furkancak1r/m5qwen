@@ -21,6 +21,10 @@ class Qwen4Model {
   // Tek token ilerlet; logits (kelime dağarcığı boyu) döner.
   const std::vector<float>& forward(uint32_t token, uint32_t pos);
 
+  // Toplu prefill sonrası son parçanın konum-başına logitleri (T*vocab,
+  // satır satır). Yalnız GPU toplu yolunda doludur; tek-token forward temizler.
+  const std::vector<float>& batch_logits() const;
+
   // Aynı işlemleri Metal üzerinde tek komut tamponunda yapar (gpu_init gerekir).
   const std::vector<float>& forward_gpu(uint32_t token, uint32_t pos);
 

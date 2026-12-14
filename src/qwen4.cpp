@@ -162,6 +162,8 @@ struct Qwen4Model::Impl {
 
   // çalışma tamponları
   std::vector<float> res, xn, mixed, inject, inject_post, gate, lo, branch, logits;
+  // Son GPU toplu prefill parçasının konum-başına logitleri (T*vocab).
+  std::vector<float> batch_logits;
   std::vector<float> qkv, z, beta, alpha, g, qbuf, kbuf, vbuf, attn_out, scores, conv_scratch;
   std::vector<float> ple_emb, ple_key, ple_value, ple_query, ple_gated, ple_norm, conv_out;
   std::vector<float> ffn_h, moe_out, shexp, probs, expert_w;
@@ -1233,6 +1235,7 @@ void Qwen4Model::Impl::prefill_gpu_batched(const std::vector<uint32_t>& chunk, u
   G.submit();
 
   const float* lg = static_cast<const float*>(g.logits_b.contents());
+  batch_logits.assign(lg, lg + size_t(T) * vocab);
   std::memcpy(logits.data(), lg + size_t(T - 1) * vocab, vocab * sizeof(float));
   // son token resmi tek-token tamponuna yansıt (hidden()/MTP için)
   std::memcpy(g.res.contents(), static_cast<const float*>(g.res_b.contents()) + size_t(T - 1) * hc_dim,
@@ -1320,6 +1323,8 @@ const std::vector<float>& Qwen4Model::prefill(const std::vector<uint32_t>& token
   for (size_t i = 0; i < tokens.size(); i++) forward(tokens[i], start_pos + uint32_t(i));
   return impl_->logits;
 }
+
+const std::vector<float>& Qwen4Model::batch_logits() const { return impl_->batch_logits; }
 
 
 void Qwen4Model::Impl::mtp_forward_gpu(uint32_t token, uint32_t pos, const float* h_in, float* h_out,
@@ -1428,6 +1433,7 @@ const std::vector<float>& Qwen4Model::mtp_step(uint32_t token, uint32_t pos,
 
 const std::vector<float>& Qwen4Model::forward_gpu(uint32_t token, uint32_t pos) {
   Impl& m = *impl_;
+  m.batch_logits.clear();  // tek-token forward toplu logitleri geçersiz kılar
   if (pos >= m.n_ctx) throw std::runtime_error("forward_gpu: bağlam kapasitesi aşıldı");
   if (token >= m.vocab) throw std::runtime_error("forward_gpu: token aralık dışı");
   m.init_gpu();

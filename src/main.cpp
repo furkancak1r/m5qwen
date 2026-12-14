@@ -715,6 +715,47 @@ int snaptest(const std::string& path, const std::string& id_list) {
   return md < 1e-4f ? 0 : 1;
 }
 
+// Toplu prefill'in konum-başına logitleri tek-token forward'larla tutarlı mı?
+// MTP spekülatif doğrulaması bu tutarlılığa dayanır. GPU toplu yolu gerekir.
+int batchtest(const std::string& path, const std::string& id_list) {
+  auto files = resolve_model_files(path);
+  m5qwen::Qwen4Model model(files);
+  std::vector<uint32_t> ids;
+  size_t i = 0;
+  while (i < id_list.size()) {
+    size_t j = id_list.find(',', i);
+    if (j == std::string::npos) j = id_list.size();
+    ids.push_back(uint32_t(std::stoul(id_list.substr(i, j - i))));
+    i = j + 1;
+  }
+  model.reset();
+  model.prefill(ids, 0);
+  const std::vector<float> bl = model.batch_logits();
+  if (bl.empty() || ids.empty() || bl.size() % ids.size() != 0) {
+    std::printf("toplu logitler yok (GPU toplu yolu gerekli: --gpu)\n");
+    return 1;
+  }
+  const size_t vocab = bl.size() / ids.size();
+  int bad = 0;
+  for (size_t r = 0; r < ids.size(); r++) {
+    model.reset();
+    const std::vector<float>* lg = nullptr;
+    for (size_t j = 0; j <= r; j++) lg = &model.forward(ids[j], uint32_t(j));
+    float md = 0;
+    size_t am = 0, bm = 0;
+    for (size_t k = 0; k < vocab; k++) {
+      md = std::max(md, std::fabs((*lg)[k] - bl[r * vocab + k]));
+      if ((*lg)[k] > (*lg)[am]) am = k;
+      if (bl[r * vocab + k] > bl[r * vocab + bm]) bm = k;
+    }
+    const bool ok = md < 1e-4f && am == bm;
+    std::printf("satir %zu: max|fark|=%.3e argmax toplu=%zu tek=%zu %s\n", r, md, bm, am,
+                ok ? "OK" : "FARK");
+    if (!ok) bad++;
+  }
+  return bad ? 1 : 0;
+}
+
 
 namespace {
 
@@ -1007,6 +1048,7 @@ int main(int argc, char** argv) {
     if (cmd == "gmmtest" && argc >= 4) return gmmtest(argv[2], argv[3]);
     if (cmd == "stats" && argc >= 4) return stats_run(argv[2], argv[3], argc >= 5 ? argv[4] : "");
     if (cmd == "snaptest" && argc >= 4) return snaptest(argv[2], argv[3]);
+    if (cmd == "batchtest" && argc >= 4) return batchtest(argv[2], argv[3]);
     if (cmd == "pcache" && argc >= 5) return pcache_run(argv[2], argv[4], argv[3]);
     if (cmd == "spec" && argc >= 4) return spec_run(argv[2], argv[3], argc >= 5 ? std::atoi(argv[4]) : 32);
     if (cmd == "benchlong" && argc >= 6) return benchlong(argv[2], argv[3], std::atoi(argv[4]), std::atoi(argv[5]));
