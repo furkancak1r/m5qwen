@@ -65,7 +65,9 @@ METAL_AIRS := $(patsubst kernels/%.metal,$(OBJ)/%.air,$(METAL_SRC))
 $(METAL_LIB): $(METAL_AIRS)
 	xcrun -sdk macosx metallib $(METAL_AIRS) -o $@
 
-$(OBJ)/%.air: kernels/%.metal | $(OBJ)
+# ggml_blocks.h çekirdek kaynaklarına #include edilir; başlık değişince .air
+# yeniden derlenmeli (yoksa A/B ölçümleri bayat metallib ile yapılır).
+$(OBJ)/%.air: kernels/%.metal kernels/ggml_blocks.h | $(OBJ)
 	xcrun -sdk macosx metal -std=metal4.0 -O3 -c $< -o $@
 
 clean:
