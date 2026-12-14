@@ -37,6 +37,18 @@ m5qwen pcache   <model> <cache> <id,...> --gpu     # disk prefix-cache
 - Doğrulama: CPU referansı resmi HF uygulamasıyla birebir (minik modelde
   logits farkı ~1,4e-4); GPU yolu minik modelde CPU ile bit-aynı sınanır.
 
+## Ölçüm metodolojisi
+
+- Çekirdek değişiklikleri `M5Q_METALLIB` ile A/B yapılır (ikili aynı kalır; fark
+  yalnız metallib'dedir). `tools/ab_pair.sh` ve `tools/ab_spec.sh` sırayı
+  dönüşümlü çevirir, swap > 6 GB'da koşuyu durdurur.
+- Her iddia en az iki bağımsız çiftte aynı yönü göstermelidir; gürültü
+  aralığındaki kazançlar reddedilir ve değişiklik geri alınır.
+- Ilk geçiş sayfa-doldurma maliyeti taşır: uzun koşularda ısınma atılır
+  (`WARM=1`), kısa koşu karşılaştırmaları yanıltıcıdır.
+- GPU komut tamponu hatası olan koşular geçersizdir (`benchlong` bunu
+  `GEÇERSİZ` olarak işaretler); süre kaydedilmez.
+
 ## Durum
 
 Geliştirme sürüyor. Ayrıntılı deney kayıtları ve kuyruk yerel `IMPLEMENTATION_PLAN.md`
