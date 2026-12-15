@@ -49,7 +49,30 @@ m5qwen pcache   <model> <cache> <id,...> --gpu     # disk prefix-cache
 - GPU komut tamponu hatası olan koşular geçersizdir (`benchlong` bunu
   `GEÇERSİZ` olarak işaretler); süre kaydedilmez.
 
+## Son sonuçlar (2026-12-15)
+
+- **Kısa/orta bağlam** (temiz koşul, 256 token): decode ~11,5-12,3 tok/s,
+  sıcak prefill ~37,6-38,8 tok/s. Sistem yükü/swap altında decode 7-9 tok/s'ye
+  düşer (ölçümler baskıya duyarlıdır).
+- **Spec (MTP) derinlik-2**: [t, d1] tek batched doğrulama + token-başına
+  GDN/PLE snapshot geri alma. Çıktı düz greedy ile birebir (96 token); iki
+  bağımsız 256-token çiftinde derinlik-1'e göre +%18 ve +%12,5. Mutlak olarak
+  yine düz decode'un altında (~10 vs 11,8 tok/s) → isteğe bağlı özellik.
+  T=3 analizi kazançsız bulundu.
+- **93k bağlam** (Metal wired limit 30000 MB açıkken, geçerli ilk ölçümler):
+  indexer açık 0,5 tok/s, kapalı 0,15 tok/s. 32 GB RAM'de KV sayfa takası
+  belirleyici; mlock denemesi daha kötü sonuç verdi ve geri alındı.
+- **Korunan optimizasyonlar**: prefill SIMD (`matmul_rows_s`, MoE batched),
+  HC füzyonları, matvec füzyonları, QSA paralel seçim.
+- **Ölçümle reddedilenler**: rowdot shift+`uchar4`, q8_0 float4, GDN batched
+  SIMD, norm/attn/PLE/router SIMD serisi, sıcak-uzman sabitleme (temiz A/B'de
+  fark yok).
+- **Doğrulama matrisi (hepsi yeşil)**: `make test`, `make test-metal`,
+  `snaptest` (GPU bit-aynı), `pcache` 142/1,6447, `batchtest` 4/4,
+  `gdntest` bit-aynı.
+
 ## Durum
 
-Geliştirme sürüyor. Ayrıntılı deney kayıtları ve kuyruk yerel `IMPLEMENTATION_PLAN.md`
-dosyasında tutulur (depoya dahil değildir).
+Kısa/orta bağlamda motor sağlıklı ve doğrulanmış durumda; kalan büyük adaylar
+donanım/bellek sınırlarına dayanıyor. Ayrıntılı deney kayıtları ve kuyruk yerel
+`IMPLEMENTATION_PLAN.md` dosyasında tutulur (depoya dahil değildir).
